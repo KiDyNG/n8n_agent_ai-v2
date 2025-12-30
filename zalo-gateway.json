@@ -1,0 +1,202 @@
+{
+  "name": "Zalo Gateway",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "zalo-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Zalo Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "zalo-gateway-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Zalo OA webhook payload\nconst body = $input.first().json.body;\nconst event = body.event_name;\n\n// Skip non-message events\nif (!event || !event.startsWith('user_send_')) {\n  return [{ json: { skip: true } }];\n}\n\nconst message = body.message;\nconst sender = body.sender;\n\nlet type = 'text';\nlet content = '';\nlet attachments = [];\n\nif (event === 'user_send_text') {\n  type = 'text';\n  content = message.text;\n} else if (event === 'user_send_voice') {\n  type = 'voice';\n  attachments = [{ url: message.url, type: 'voice' }];\n} else if (event === 'user_send_image') {\n  type = 'image';\n  attachments = message.attachments || [{ url: message.url }];\n  content = message.text || ''; // caption nếu có\n} else if (event === 'user_send_file') {\n  type = 'document';\n  attachments = [{ url: message.url, name: message.name }];\n  content = message.text || '';\n} else if (event === 'user_send_sticker') {\n  type = 'sticker';\n  return [{ json: { skip: true } }]; // Skip sticker\n}\n\nreturn [{\n  json: {\n    chat_id: sender.id,\n    user_name: sender.name || 'Sếp',\n    type: type,\n    content: content,\n    attachments: JSON.stringify(attachments),\n    timestamp: new Date().toISOString(),\n    status: 'pending'\n  }\n}];"
+      },
+      "id": "parse-message",
+      "name": "Parse Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "skip-check",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "filter-valid",
+      "name": "Valid Message?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO message_buffer (chat_id, user_name, type, content, attachments, status, created_at)\nVALUES ($1, $2, $3, $4, $5::JSONB, 'pending', NOW())\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.chat_id, $json.user_name, $json.type, $json.content, $json.attachments] }}"
+        }
+      },
+      "id": "insert-buffer",
+      "name": "Insert Buffer",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [840, 300],
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://openapi.zalo.me/v3.0/oa/message/cs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"user_id\": \"{{ $('Parse Message').first().json.chat_id }}\"\n  },\n  \"message\": {\n    \"text\": \"...\"\n  }\n}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "send-typing",
+      "name": "Send Typing",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 500],
+      "continueOnFail": true,
+      "disabled": true,
+      "notes": "Optional: Gửi typing indicator"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": true, \"message\": \"received\" } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-ok",
+      "name": "Response 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1040, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO agent_logs (chat_id, log_type, component, message, data)\nVALUES ($1, 'info', 'gateway', 'Message received', $2::JSONB);",
+        "options": {
+          "queryReplacement": "={{ [$('Parse Message').first().json.chat_id, JSON.stringify({ type: $('Parse Message').first().json.type, buffer_id: $json.id })] }}"
+        }
+      },
+      "id": "log-received",
+      "name": "Log Received",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [840, 500],
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase Postgres"
+        }
+      },
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Zalo Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Message": {
+      "main": [
+        [
+          {
+            "node": "Valid Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Message?": {
+      "main": [
+        [
+          {
+            "node": "Insert Buffer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Buffer": {
+      "main": [
+        [
+          {
+            "node": "Response 200",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "MinhKhoa-Agent",
+      "createdAt": "2024-12-30T00:00:00.000Z",
+      "updatedAt": "2024-12-30T00:00:00.000Z"
+    }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2024-12-30T00:00:00.000Z",
+  "versionId": "1"
+}
+

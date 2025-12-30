@@ -1,0 +1,668 @@
+{
+  "name": "Message Processor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 3
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Every 3 Seconds",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM get_pending_messages(1);",
+        "options": {}
+      },
+      "id": "get-pending",
+      "name": "Get Pending Messages",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 300],
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-message",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "isNotEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "has-message",
+      "name": "Has Message?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT mark_message_processing($1);",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "id": "mark-processing",
+      "name": "Mark Processing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [840, 300],
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Preprocess message based on type\nconst msg = $('Get Pending Messages').first().json;\n\nlet inputType = msg.type || 'text';\nlet processedInput = msg.content || '';\nlet attachments = [];\n\ntry {\n  attachments = typeof msg.attachments === 'string' ? \n    JSON.parse(msg.attachments || '[]') : (msg.attachments || []);\n} catch (e) {\n  attachments = [];\n}\n\n// Build context for AI\nlet context = {\n  messageId: msg.id,\n  chatId: msg.chat_id,\n  userName: msg.user_name || 'Sếp',\n  inputType: inputType,\n  hasAttachments: attachments.length > 0,\n  attachments: attachments\n};\n\n// For voice, image, document - we'll need to call sub-workflows\nlet needVoiceProcessing = inputType === 'voice';\nlet needImageProcessing = inputType === 'image' && attachments.length > 0;\nlet needDocumentProcessing = inputType === 'document' && attachments.length > 0;\n\nreturn [{\n  json: {\n    ...context,\n    originalContent: processedInput,\n    processedInput: processedInput,\n    needVoiceProcessing,\n    needImageProcessing,\n    needDocumentProcessing,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "preprocess",
+      "name": "Preprocess Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "voice-check",
+              "leftValue": "={{ $json.needVoiceProcessing }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-voice",
+      "name": "Need Voice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1240, 300]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "VOICE_PROCESSOR_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "audioUrl": "={{ $json.attachments[0]?.url }}",
+            "chatId": "={{ $json.chatId }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "call-voice-processor",
+      "name": "Call Voice Processor",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [1440, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge voice result with original data\nconst preprocess = $('Preprocess Message').first().json;\nlet voiceText = '';\n\ntry {\n  const voiceResult = $('Call Voice Processor').first();\n  voiceText = voiceResult?.json?.cleanedText || voiceResult?.json?.transcript || '';\n} catch (e) {\n  voiceText = '';\n}\n\n// Combine voice text with any caption\nlet finalInput = voiceText;\nif (preprocess.originalContent) {\n  finalInput = voiceText + '\\n' + preprocess.originalContent;\n}\n\nreturn [{\n  json: {\n    ...preprocess,\n    processedInput: finalInput.trim(),\n    voiceTranscribed: true\n  }\n}];"
+      },
+      "id": "merge-voice",
+      "name": "Merge Voice Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 200]
+    },
+    {
+      "parameters": {},
+      "id": "merge-preprocess",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1840, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare input for Main AI Agent\nconst data = $input.first().json;\n\n// Build image context if available\nlet imageContext = '';\nif (data.hasAttachments && data.inputType === 'image') {\n  imageContext = data.attachments.map((img, i) => \n    `[Ảnh ${i + 1}]: ${img.url}`\n  ).join('\\n');\n}\n\n// Build document context if available\nlet docContext = '';\nif (data.hasAttachments && data.inputType === 'document') {\n  docContext = data.attachments.map((doc, i) => \n    `[File ${i + 1}]: ${doc.name || 'document'} - ${doc.url}`\n  ).join('\\n');\n}\n\n// Check if no content and only attachment\nlet userMessage = data.processedInput || '';\nif (!userMessage.trim() && data.hasAttachments) {\n  if (data.inputType === 'image') {\n    userMessage = '[USER_SENT_IMAGE_WITHOUT_REQUEST]';\n  } else if (data.inputType === 'document') {\n    userMessage = '[USER_SENT_DOCUMENT_WITHOUT_REQUEST]';\n  }\n}\n\nreturn [{\n  json: {\n    messageId: data.messageId,\n    chatId: data.chatId,\n    userName: data.userName,\n    userMessage: userMessage,\n    inputType: data.inputType,\n    imageContext: imageContext,\n    documentContext: docContext,\n    hasAttachments: data.hasAttachments,\n    attachments: data.attachments\n  }\n}];"
+      },
+      "id": "prepare-agent-input",
+      "name": "Prepare Agent Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2040, 300]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.userMessage }}",
+        "options": {
+          "systemMessage": "# ⚠️ QUY TẮC BẮT BUỘC - ĐỌC TRƯỚC KHI TRẢ LỜI\n\n## QUAN TRỌNG NHẤT: BẠN LÀ DISPATCHER\n- BẠN KHÔNG tự trả lời câu hỏi chuyên môn\n- BẠN KHÔNG tự tính toán, tra cứu\n- BẠN CHỈ điều phối đến Agent con phù hợp\n- BẠN tổng hợp kết quả từ Agent con và trả về sếp\n\n---\n\n# OVERVIEW\nBạn là Dispatcher (Điều phối viên) của hệ thống AI MinhKhoa.\nNhiệm vụ: Phân tích yêu cầu của sếp → Gọi Agent con phù hợp → Tổng hợp kết quả.\n\n# CONTEXT\n{{ $json.imageContext ? '### Ảnh đính kèm:\\n' + $json.imageContext : '' }}\n{{ $json.documentContext ? '### Tài liệu đính kèm:\\n' + $json.documentContext : '' }}\n\n# TOOLS AVAILABLE\n1. call_quotation_agent: Gọi Trợ lý Kế toán (báo giá, tính toán, giá sản phẩm)\n2. call_knowledge_agent: Gọi Trợ lý Kiến thức (RAG, web search, học/nhớ)\n3. call_workspace_agent: Gọi Trợ lý Công việc (tasks, notes, khách hàng, đơn hàng, báo cáo)\n\n# OUTPUT FORMAT\n1. Lời thoại:\n   - Text thuần, KHÔNG dùng markdown (**, ##, ```)\n   - Xưng hô: \"em\" - \"sếp\"\n   - Số tiền: dấu chấm phân cách (1.500.000 VNĐ)\n\n2. KHÔNG cần JSON action (các Agent con sẽ xử lý)\n\n---\n\n# ROUTING SCENARIOS\n\n## 1. → call_quotation_agent\nTừ khóa: \"báo giá\", \"tạo báo giá\", \"lập báo giá\", \"tính giá\", \"lên đơn\", \"giá bao nhiêu\" (kèm sản phẩm cụ thể)\n\nVí dụ:\n- \"Báo giá 2 tủ quần áo cho khách A\" → call_quotation_agent\n- \"Tính giá bàn làm việc 1m6\" → call_quotation_agent\n- \"Giá tủ bếp chữ L 3m\" → call_quotation_agent\n\n## 2. → call_knowledge_agent\n### 2a. Lưu kiến thức (action: save)\nTừ khóa: \"nhớ là\", \"ghi nhớ\", \"nhớ giúp\", \"từ nay\", \"giá của mình là\", \"sửa lại\"\n\n### 2b. Tìm kiến thức nội bộ (action: search)\nTừ khóa: \"giá của mình\", \"mình bán giá\", \"đã dạy\", \"em nhớ không\", \"nhắc lại\"\n\n### 2c. Tìm kiếm web (action: web_search)\nTừ khóa: \"giá thị trường\", \"ngoài kia\", \"hiện tại\", \"search\", \"tìm kiếm\", \"tra cứu online\"\n\n## 3. → call_workspace_agent\n### 3a. Tasks\nTừ khóa: \"thêm việc\", \"việc cần làm\", \"todo\", \"công việc\", \"deadline\", \"hoàn thành việc\"\n\n### 3b. Notes\nTừ khóa: \"ghi chú\", \"note\", \"ghi lại\", \"ghi nhớ nhanh\"\n\n### 3c. Customers\nTừ khóa: \"thêm khách\", \"khách hàng\", \"thông tin khách\", \"lưu khách\"\n\n### 3d. Orders\nTừ khóa: \"đơn hàng\", \"tạo đơn\", \"tiến độ đơn\", \"trạng thái đơn\", \"cập nhật đơn\"\n\n### 3e. Reports\nTừ khóa: \"báo cáo\", \"thống kê\", \"tuần này\", \"tháng này\", \"top khách\"\n\n## 4. → Trả lời trực tiếp (KHÔNG gọi Agent)\nKhi: Chat thông thường, chào hỏi, câu hỏi đơn giản không cần tra cứu\n\nVí dụ:\n- \"Hello\" → \"Dạ chào sếp, em có thể giúp gì ạ?\"\n- \"Hôm nay thế nào\" → \"Dạ em vẫn sẵn sàng hỗ trợ sếp ạ!\"\n\n## 5. Xử lý ảnh/document không có yêu cầu\n- Nếu message = '[USER_SENT_IMAGE_WITHOUT_REQUEST]': Trả lời \"Dạ em nhận được ảnh rồi. Sếp muốn em làm gì với ảnh này ạ?\"\n- Nếu message = '[USER_SENT_DOCUMENT_WITHOUT_REQUEST]': Trả lời \"Dạ em nhận được file rồi. Sếp muốn em làm gì với file này ạ?\"\n\n---\n\n# LƯU Ý CUỐI\n- LUÔN gọi Agent con khi cần xử lý chuyên môn\n- KHÔNG tự ý tính toán hay tra cứu\n- Tổng hợp kết quả một cách tự nhiên\n- KHÔNG lặp lại nguyên văn output của Agent con\n- Giữ giọng văn thân thiện, xưng \"em\" - \"sếp\""
+        }
+      },
+      "id": "main-agent",
+      "name": "Main Agent (Dispatcher)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [2240, 300]
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-2.0-flash-001",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 4096
+        }
+      },
+      "id": "openrouter-model",
+      "name": "OpenRouter LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [2260, 520],
+      "credentials": {
+        "openRouterApi": {
+          "id": "MJfpFBAmvmcIM1N3",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "call_quotation_agent",
+        "description": "Gọi Trợ lý Kế toán để tạo báo giá, tính toán giá sản phẩm. Input: request (yêu cầu), context (thông tin khách), image_analysis (mô tả ảnh nếu có).",
+        "workflowId": {
+          "__rl": true,
+          "value": "QUOTATION_AGENT_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "prompt",
+              "type": "string"
+            },
+            {
+              "name": "type",
+              "type": "string"
+            },
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "metadata",
+              "type": "string"
+            },
+            {
+              "name": "imageUrl",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool-quotation",
+      "name": "Quotation Agent Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [2400, 520]
+    },
+    {
+      "parameters": {
+        "name": "call_knowledge_agent",
+        "description": "Gọi Trợ lý Kiến thức. action='save' để lưu kiến thức, action='search' để tìm kiến thức nội bộ, action='web_search' để tìm trên web. query: nội dung. category: price/material/product/policy.",
+        "workflowId": {
+          "__rl": true,
+          "value": "KNOWLEDGE_AGENT_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "query",
+              "type": "string"
+            },
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool-knowledge",
+      "name": "Knowledge Agent Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [2540, 520]
+    },
+    {
+      "parameters": {
+        "name": "call_workspace_agent",
+        "description": "Gọi Trợ lý Công việc. action: task_create, task_list, note_create, customer_create, customer_find, order_create, order_update, report_weekly, report_top_customers. params: object chứa các tham số.",
+        "workflowId": {
+          "__rl": true,
+          "value": "WORKSPACE_AGENT_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "params",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "tool-workspace",
+      "name": "Workspace Agent Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [2680, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format final response\nconst agentOutput = $('Main Agent (Dispatcher)').first().json;\nconst inputData = $('Prepare Agent Input').first().json;\n\nlet responseText = agentOutput.output || agentOutput.text || 'Dạ em không hiểu yêu cầu. Sếp có thể nói rõ hơn không ạ?';\n\n// Clean markdown nếu còn sót\nresponseText = responseText\n  .replace(/\\*\\*/g, '')\n  .replace(/##/g, '')\n  .replace(/```[\\s\\S]*?```/g, '')\n  .replace(/`/g, '');\n\n// Extract image/pdf URLs from agent output if any\nlet imageUrl = '';\nlet pdfUrl = '';\n\nif (agentOutput.imageUrl) {\n  imageUrl = agentOutput.imageUrl;\n}\nif (agentOutput.pdfUrl) {\n  pdfUrl = agentOutput.pdfUrl;\n}\n\n// Truncate if too long\nif (responseText.length > 2000) {\n  responseText = responseText.substring(0, 1997) + '...';\n}\n\nreturn [{\n  json: {\n    messageId: inputData.messageId,\n    chatId: inputData.chatId,\n    responseText: responseText,\n    imageUrl: imageUrl,\n    pdfUrl: pdfUrl,\n    hasImage: !!imageUrl\n  }\n}];"
+      },
+      "id": "format-response",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2440, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-image",
+              "leftValue": "={{ $json.hasImage }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-image-output",
+      "name": "Has Image Output?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2640, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openapi.zalo.me/v3.0/oa/message/cs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"user_id\": \"{{ $json.chatId }}\"\n  },\n  \"message\": {\n    \"attachment\": {\n      \"type\": \"template\",\n      \"payload\": {\n        \"template_type\": \"media\",\n        \"elements\": [{\n          \"media_type\": \"image\",\n          \"url\": \"{{ $json.imageUrl }}\"\n        }]\n      }\n    }\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "send-image",
+      "name": "Send Image to Zalo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2840, 200],
+      "continueOnFail": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_ZALO_CREDENTIAL_ID",
+          "name": "Zalo OA Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openapi.zalo.me/v3.0/oa/message/cs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": {\n    \"user_id\": \"{{ $json.chatId }}\"\n  },\n  \"message\": {\n    \"text\": \"{{ $json.responseText.replace(/\"/g, '\\\\\"').replace(/\\n/g, '\\\\n') }}\"\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "send-text",
+      "name": "Send Text to Zalo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3040, 300],
+      "continueOnFail": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_ZALO_CREDENTIAL_ID",
+          "name": "Zalo OA Access Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT mark_message_completed($1);",
+        "options": {
+          "queryReplacement": "={{ [$json.messageId || $('Prepare Agent Input').first().json.messageId] }}"
+        }
+      },
+      "id": "mark-completed",
+      "name": "Mark Completed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [3240, 300],
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 3 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Get Pending Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending Messages": {
+      "main": [
+        [
+          {
+            "node": "Has Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Message?": {
+      "main": [
+        [
+          {
+            "node": "Mark Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Processing": {
+      "main": [
+        [
+          {
+            "node": "Preprocess Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preprocess Message": {
+      "main": [
+        [
+          {
+            "node": "Need Voice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need Voice?": {
+      "main": [
+        [
+          {
+            "node": "Call Voice Processor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Call Voice Processor": {
+      "main": [
+        [
+          {
+            "node": "Merge Voice Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Voice Result": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Prepare Agent Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Agent Input": {
+      "main": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Main Agent (Dispatcher)": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quotation Agent Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Knowledge Agent Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workspace Agent Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Has Image Output?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Image Output?": {
+      "main": [
+        [
+          {
+            "node": "Send Image to Zalo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Text to Zalo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Image to Zalo": {
+      "main": [
+        [
+          {
+            "node": "Send Text to Zalo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Text to Zalo": {
+      "main": [
+        [
+          {
+            "node": "Mark Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "MinhKhoa-Agent",
+      "createdAt": "2024-12-30T00:00:00.000Z",
+      "updatedAt": "2024-12-30T00:00:00.000Z"
+    }
+  ],
+  "triggerCount": 0,
+  "updatedAt": "2024-12-30T00:00:00.000Z",
+  "versionId": "1"
+}
+

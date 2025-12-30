@@ -1,0 +1,102 @@
+{
+  "name": "Voice Processor",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            { "name": "audioUrl", "type": "string" },
+            { "name": "chatId", "type": "string" }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "id": "trigger",
+      "name": "Trigger"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.audioUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "id": "download-audio",
+      "name": "Download Audio"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare audio file for Gemini\nconst item = $input.first();\nconst binaryData = item.binary?.data;\n\nif (!binaryData) {\n  return [{ json: { error: 'No audio file', transcript: '' } }];\n}\n\nconst base64Audio = binaryData.data;\nconst mimeType = binaryData.mimeType || 'audio/mpeg';\n\nreturn [{\n  json: {\n    audioBase64: base64Audio,\n    mimeType: mimeType,\n    chatId: $('Trigger').first().json.chatId\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 300],
+      "id": "prepare-audio",
+      "name": "Prepare Audio"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{\n    \"parts\": [\n      {\n        \"inline_data\": {\n          \"mime_type\": \"{{ $json.mimeType }}\",\n          \"data\": \"{{ $json.audioBase64 }}\"\n        }\n      },\n      {\n        \"text\": \"Transcribe this Vietnamese audio. Return ONLY the transcription text without any additional explanation.\"\n      }\n    ]\n  }],\n  \"generationConfig\": {\n    \"temperature\": 0.1,\n    \"maxOutputTokens\": 1024\n  }\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 300],
+      "id": "gemini-transcribe",
+      "name": "Gemini Transcribe",
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "YOUR_GEMINI_CREDENTIAL_ID",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract transcript and clean\nconst result = $input.first().json;\n\nlet transcript = '';\ntry {\n  transcript = result.candidates?.[0]?.content?.parts?.[0]?.text || '';\n} catch (e) {\n  transcript = '';\n}\n\n// Vietnamese filler words to remove\nconst fillerWords = [\n  'ờ', 'à', 'ừm', 'ừ', 'ừa', 'ờm', 'ưm',\n  'thì', 'là', 'mà', 'thật ra', 'thực ra',\n  'cái', 'kiểu', 'kiểu như',\n  'để xem', 'để em xem', 'chờ chút', 'đợi tí',\n  'cái gì nhỉ', 'sao nhỉ', 'gì nhỉ',\n  'nói chung là', 'cơ bản là'\n];\n\n// Furniture context corrections\nconst corrections = {\n  'bảo giá': 'báo giá',\n  'bảng giá': 'báo giá',\n  'gỗ xồi': 'gỗ sồi',\n  'gỗ sối': 'gỗ sồi',\n  'tủ quần ảo': 'tủ quần áo',\n  'em đê ép': 'MDF',\n  'em đi ép': 'MDF',\n  'mê la min': 'melamine',\n  'la mê nin': 'melamine',\n  'vê niêu': 'veneer',\n  'phỉ tô': 'phít',\n  'xưởng mình khóa': 'xưởng MinhKhoa',\n  'minh khó a': 'MinhKhoa'\n};\n\nlet cleaned = transcript;\n\n// Remove fillers\nfor (const filler of fillerWords) {\n  const regex = new RegExp(`\\\\b${filler}\\\\b`, 'gi');\n  cleaned = cleaned.replace(regex, ' ');\n}\n\n// Apply corrections\nfor (const [wrong, correct] of Object.entries(corrections)) {\n  cleaned = cleaned.replace(new RegExp(wrong, 'gi'), correct);\n}\n\n// Clean whitespace\ncleaned = cleaned.replace(/\\s+/g, ' ').trim();\n\nreturn [{\n  json: {\n    original: transcript,\n    cleanedText: cleaned,\n    transcript: cleaned,\n    success: cleaned.length > 0\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300],
+      "id": "clean-transcript",
+      "name": "Clean Transcript"
+    }
+  ],
+  "connections": {
+    "Trigger": {
+      "main": [[{ "node": "Download Audio", "type": "main", "index": 0 }]]
+    },
+    "Download Audio": {
+      "main": [[{ "node": "Prepare Audio", "type": "main", "index": 0 }]]
+    },
+    "Prepare Audio": {
+      "main": [[{ "node": "Gemini Transcribe", "type": "main", "index": 0 }]]
+    },
+    "Gemini Transcribe": {
+      "main": [[{ "node": "Clean Transcript", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": true
+}
+

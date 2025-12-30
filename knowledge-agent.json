@@ -1,0 +1,233 @@
+{
+  "name": "Knowledge Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            { "name": "action", "type": "string" },
+            { "name": "query", "type": "string" },
+            { "name": "content", "type": "string" },
+            { "name": "category", "type": "string" }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "id": "trigger",
+      "name": "Trigger"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst action = (input.action || 'search').toLowerCase();\nconst query = input.query || input.content || '';\nconst category = input.category || 'general';\nconst content = input.content || query;\n\nreturn [{\n  json: {\n    action: action,\n    query: query,\n    content: content,\n    category: category,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "id": "parse-input",
+      "name": "Parse Input"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "save", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Save"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
+                "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "web_search", "operator": { "type": "string", "operation": "equals" } }],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Web Search"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [640, 300],
+      "id": "route-action",
+      "name": "Route Action"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"models/text-embedding-004\",\n  \"content\": {\n    \"parts\": [{ \"text\": \"{{ $json.content }}\" }]\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 200],
+      "id": "embed-save",
+      "name": "Embed for Save",
+      "credentials": { "httpQueryAuth": { "id": "YOUR_GEMINI_CREDENTIAL_ID", "name": "Gemini API Key" } }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://minhkhoa-knowledge-db0pu9l.svc.aped-4627-b74a.pinecone.io/vectors/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"vectors\": [{\n    \"id\": \"{{ 'knowledge_' + Date.now() }}\",\n    \"values\": {{ JSON.stringify($json.embedding?.values || []) }},\n    \"metadata\": {\n      \"content\": \"{{ $('Parse Input').first().json.content.replace(/\"/g, '\\\\\"') }}\",\n      \"category\": \"{{ $('Parse Input').first().json.category }}\",\n      \"created_at\": \"{{ new Date().toISOString() }}\"\n    }\n  }],\n  \"namespace\": \"minhkhoa\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 200],
+      "id": "pinecone-save",
+      "name": "Save to Pinecone",
+      "credentials": { "httpHeaderAuth": { "id": "YOUR_PINECONE_CREDENTIAL_ID", "name": "Pinecone API Key" } }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO learning_memory (content, category, type, source) VALUES ($1, $2, 'knowledge', 'user_taught');",
+        "options": { "queryReplacement": "={{ [$('Parse Input').first().json.content, $('Parse Input').first().json.category] }}" }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1240, 200],
+      "id": "pg-save-backup",
+      "name": "Backup to Postgres",
+      "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const content = $('Parse Input').first().json.content;\nconst category = $('Parse Input').first().json.category;\n\nreturn [{\n  json: {\n    success: true,\n    action: 'save_confirm',\n    message: `Đã ghi nhớ: ${content}`,\n    data: { content, category, saved: true }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1440, 200],
+      "id": "save-result",
+      "name": "Save Result"
+    },
+    {
+      "parameters": {
+        "query": "={{ $json.query }}",
+        "options": { "searchDepth": "basic" }
+      },
+      "type": "@tavily/n8n-nodes-tavily.tavily",
+      "typeVersion": 1,
+      "position": [840, 300],
+      "id": "tavily-search",
+      "name": "Tavily Search",
+      "credentials": { "tavilyApi": { "id": "pY0x9kpc8XPIIprO", "name": "Tavily account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet summary = '';\nif (searchResult.answer) {\n  summary = searchResult.answer;\n}\n\nlet sources = [];\nif (searchResult.results && searchResult.results.length > 0) {\n  sources = searchResult.results.slice(0, 3).map(r => ({\n    title: r.title,\n    content: r.content?.substring(0, 200) + '...',\n    url: r.url\n  }));\n}\n\nreturn [{\n  json: {\n    success: true,\n    action: 'web_result',\n    message: summary || 'Không tìm thấy kết quả phù hợp.',\n    data: { query, summary, sources }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300],
+      "id": "web-result",
+      "name": "Format Web Result"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"models/text-embedding-004\",\n  \"content\": {\n    \"parts\": [{ \"text\": \"{{ $json.query }}\" }]\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 500],
+      "id": "embed-search",
+      "name": "Embed for Search",
+      "credentials": { "httpQueryAuth": { "id": "YOUR_GEMINI_CREDENTIAL_ID", "name": "Gemini API Key" } }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://minhkhoa-knowledge-db0pu9l.svc.aped-4627-b74a.pinecone.io/query",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"vector\": {{ JSON.stringify($json.embedding?.values || []) }},\n  \"topK\": 5,\n  \"includeMetadata\": true,\n  \"namespace\": \"minhkhoa\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 500],
+      "id": "pinecone-search",
+      "name": "Search Pinecone",
+      "credentials": { "httpHeaderAuth": { "id": "YOUR_PINECONE_CREDENTIAL_ID", "name": "Pinecone API Key" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet results = [];\nlet message = '';\n\nif (searchResult.matches && searchResult.matches.length > 0) {\n  results = searchResult.matches\n    .filter(m => m.score > 0.7)\n    .map(m => ({\n      content: m.metadata?.content || '',\n      category: m.metadata?.category || 'general',\n      similarity: (m.score * 100).toFixed(1) + '%'\n    }));\n  \n  if (results.length > 0) {\n    message = results.map(r => r.content).join('. ');\n  } else {\n    message = 'Không tìm thấy kiến thức liên quan.';\n  }\n} else {\n  message = 'Chưa có kiến thức về vấn đề này. Sếp dạy em nhé!';\n}\n\nreturn [{\n  json: {\n    success: results.length > 0,\n    action: 'rag_result',\n    message: message,\n    data: { query, results }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1240, 500],
+      "id": "rag-result",
+      "name": "Format RAG Result"
+    },
+    {
+      "parameters": { "numberInputs": 3 },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [1500, 300],
+      "id": "merge-results",
+      "name": "Merge Results"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\nreturn [{\n  json: {\n    success: input.success || false,\n    action: input.action || 'unknown',\n    output: input.message || 'Đã xử lý xong.',\n    data: input.data || {}\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1700, 300],
+      "id": "final-output",
+      "name": "Final Output"
+    }
+  ],
+  "connections": {
+    "Trigger": { "main": [[{ "node": "Parse Input", "type": "main", "index": 0 }]] },
+    "Parse Input": { "main": [[{ "node": "Route Action", "type": "main", "index": 0 }]] },
+    "Route Action": {
+      "main": [
+        [{ "node": "Embed for Save", "type": "main", "index": 0 }],
+        [{ "node": "Tavily Search", "type": "main", "index": 0 }],
+        [{ "node": "Embed for Search", "type": "main", "index": 0 }]
+      ]
+    },
+    "Embed for Save": { "main": [[{ "node": "Save to Pinecone", "type": "main", "index": 0 }]] },
+    "Save to Pinecone": { "main": [[{ "node": "Backup to Postgres", "type": "main", "index": 0 }]] },
+    "Backup to Postgres": { "main": [[{ "node": "Save Result", "type": "main", "index": 0 }]] },
+    "Save Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 0 }]] },
+    "Tavily Search": { "main": [[{ "node": "Format Web Result", "type": "main", "index": 0 }]] },
+    "Format Web Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 1 }]] },
+    "Embed for Search": { "main": [[{ "node": "Search Pinecone", "type": "main", "index": 0 }]] },
+    "Search Pinecone": { "main": [[{ "node": "Format RAG Result", "type": "main", "index": 0 }]] },
+    "Format RAG Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 2 }]] },
+    "Merge Results": { "main": [[{ "node": "Final Output", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "callerPolicy": "workflowsFromSameOwner" },
+  "active": true
+}
+
