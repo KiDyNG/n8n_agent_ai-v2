@@ -1,0 +1,67 @@
+{
+  "name": "Xu ly giong noi",
+  "nodes": [
+    {
+      "parameters": { "workflowInputs": { "values": [{ "name": "audioUrl", "type": "string" }, { "name": "chatId", "type": "string" }] } },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "id": "trigger",
+      "name": "Trigger"
+    },
+    {
+      "parameters": { "url": "={{ $json.audioUrl }}", "options": { "response": { "response": { "responseFormat": "file" } } } },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "id": "download-audio",
+      "name": "Download Audio"
+    },
+    {
+      "parameters": { "jsCode": "const item = $input.first();\nconst binaryData = item.binary?.data;\nif (!binaryData) return [{ json: { error: 'No audio file', transcript: '' } }];\nreturn [{ json: { audioBase64: binaryData.data, mimeType: binaryData.mimeType || 'audio/mpeg', chatId: $('Trigger').first().json.chatId } }];" },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 300],
+      "id": "prepare-audio",
+      "name": "Prepare Audio"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"contents\": [{ \"parts\": [{ \"inline_data\": { \"mime_type\": \"{{ $json.mimeType }}\", \"data\": \"{{ $json.audioBase64 }}\" } }, { \"text\": \"Transcribe this Vietnamese audio. Return ONLY the transcription text.\" }] }],\n  \"generationConfig\": { \"temperature\": 0.1, \"maxOutputTokens\": 1024 }\n}",
+        "options": { "timeout": 60000 }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 300],
+      "id": "gemini-transcribe",
+      "name": "Gemini Transcribe",
+      "credentials": { "httpQueryAuth": { "id": "YOUR_GEMINI_CREDENTIAL_ID", "name": "Gemini API Key" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "const result = $input.first().json;\nlet transcript = result.candidates?.[0]?.content?.parts?.[0]?.text || '';\n\nconst fillerWords = ['ờ', 'à', 'ừm', 'ừ', 'thì', 'là', 'mà', 'cái', 'kiểu'];\nconst corrections = { 'bảo giá': 'báo giá', 'gỗ xồi': 'gỗ sồi', 'tủ quần ảo': 'tủ quần áo', 'em đê ép': 'MDF', 'mê la min': 'melamine' };\n\nlet cleaned = transcript;\nfor (const filler of fillerWords) cleaned = cleaned.replace(new RegExp(`\\\\b${filler}\\\\b`, 'gi'), ' ');\nfor (const [wrong, correct] of Object.entries(corrections)) cleaned = cleaned.replace(new RegExp(wrong, 'gi'), correct);\ncleaned = cleaned.replace(/\\s+/g, ' ').trim();\n\nreturn [{ json: { original: transcript, cleanedText: cleaned, transcript: cleaned, success: cleaned.length > 0 } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300],
+      "id": "clean-transcript",
+      "name": "Clean Transcript"
+    }
+  ],
+  "connections": {
+    "Trigger": { "main": [[{ "node": "Download Audio", "type": "main", "index": 0 }]] },
+    "Download Audio": { "main": [[{ "node": "Prepare Audio", "type": "main", "index": 0 }]] },
+    "Prepare Audio": { "main": [[{ "node": "Gemini Transcribe", "type": "main", "index": 0 }]] },
+    "Gemini Transcribe": { "main": [[{ "node": "Clean Transcript", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "callerPolicy": "workflowsFromSameOwner" },
+  "active": true
+}
+
+

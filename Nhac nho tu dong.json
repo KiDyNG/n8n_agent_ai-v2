@@ -1,0 +1,95 @@
+{
+  "name": "Nhac nho tu dong",
+  "nodes": [
+    {
+      "parameters": { "rule": { "interval": [{ "field": "hours", "triggerAtHour": 1 }] } },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "id": "schedule-trigger",
+      "name": "Every Hour"
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "SELECT * FROM get_pending_reminders();", "options": {} },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [440, 300],
+      "id": "get-reminders",
+      "name": "Get Pending Reminders",
+      "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": { "conditions": { "options": { "caseSensitive": true }, "conditions": [{ "id": "has-reminder", "leftValue": "={{ $json.id }}", "rightValue": "", "operator": { "type": "string", "operation": "isNotEmpty" } }] }, "options": {} },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [640, 300],
+      "id": "has-reminders",
+      "name": "Has Reminders?"
+    },
+    {
+      "parameters": { "batchSize": 1, "options": {} },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [840, 300],
+      "id": "loop-reminders",
+      "name": "Loop Reminders"
+    },
+    {
+      "parameters": { "jsCode": "const reminder = $input.first().json;\nlet message = `⏰ NHẮC NHỞ\\n\\n${reminder.message}`;\nif (reminder.related_task_id) message += `\\n\\n📋 Task #${reminder.related_task_id}`;\nif (reminder.related_order_id) message += `\\n\\n📦 Đơn #${reminder.related_order_id}`;\nconst BOSS_CHAT_ID = 'YOUR_BOSS_ZALO_ID';\nreturn [{ json: { reminderId: reminder.id, chatId: BOSS_CHAT_ID, message: message } }];" },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300],
+      "id": "format-reminder",
+      "name": "Format Reminder"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openapi.zalo.me/v3.0/oa/message/cs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"recipient\": { \"user_id\": \"{{ $json.chatId }}\" },\n  \"message\": { \"text\": \"{{ $json.message.replace(/\"/g, '\\\\\"').replace(/\\n/g, '\\\\n') }}\" }\n}",
+        "options": { "timeout": 30000 }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1240, 300],
+      "id": "send-zalo",
+      "name": "Send to Zalo",
+      "continueOnFail": true,
+      "credentials": { "httpHeaderAuth": { "id": "YOUR_ZALO_CREDENTIAL_ID", "name": "Zalo OA Access Token" } }
+    },
+    {
+      "parameters": { "operation": "executeQuery", "query": "UPDATE reminders SET status = 'sent', sent_at = NOW() WHERE id = $1;", "options": { "queryReplacement": "={{ [$('Format Reminder').first().json.reminderId] }}" } },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1440, 300],
+      "id": "mark-sent",
+      "name": "Mark Sent",
+      "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1640, 300],
+      "id": "done",
+      "name": "Done"
+    }
+  ],
+  "connections": {
+    "Every Hour": { "main": [[{ "node": "Get Pending Reminders", "type": "main", "index": 0 }]] },
+    "Get Pending Reminders": { "main": [[{ "node": "Has Reminders?", "type": "main", "index": 0 }]] },
+    "Has Reminders?": { "main": [[{ "node": "Loop Reminders", "type": "main", "index": 0 }]] },
+    "Loop Reminders": { "main": [[{ "node": "Format Reminder", "type": "main", "index": 0 }], [{ "node": "Done", "type": "main", "index": 0 }]] },
+    "Format Reminder": { "main": [[{ "node": "Send to Zalo", "type": "main", "index": 0 }]] },
+    "Send to Zalo": { "main": [[{ "node": "Mark Sent", "type": "main", "index": 0 }]] },
+    "Mark Sent": { "main": [[{ "node": "Loop Reminders", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": true
+}
+
+

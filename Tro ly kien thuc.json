@@ -1,5 +1,5 @@
 {
-  "name": "Knowledge Agent",
+  "name": "Tro ly kien thuc",
   "nodes": [
     {
       "parameters": {
@@ -32,24 +32,8 @@
       "parameters": {
         "rules": {
           "values": [
-            {
-              "conditions": {
-                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
-                "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "save", "operator": { "type": "string", "operation": "equals" } }],
-                "combinator": "and"
-              },
-              "renameOutput": true,
-              "outputKey": "Save"
-            },
-            {
-              "conditions": {
-                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "strict" },
-                "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "web_search", "operator": { "type": "string", "operation": "equals" } }],
-                "combinator": "and"
-              },
-              "renameOutput": true,
-              "outputKey": "Web Search"
-            }
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "save", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Save" },
+            { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "web_search", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Web Search" }
           ]
         },
         "options": { "fallbackOutput": "extra" }
@@ -120,10 +104,7 @@
       "name": "Save Result"
     },
     {
-      "parameters": {
-        "query": "={{ $json.query }}",
-        "options": { "searchDepth": "basic" }
-      },
+      "parameters": { "query": "={{ $json.query }}", "options": { "searchDepth": "basic" } },
       "type": "@tavily/n8n-nodes-tavily.tavily",
       "typeVersion": 1,
       "position": [840, 300],
@@ -133,7 +114,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet summary = '';\nif (searchResult.answer) {\n  summary = searchResult.answer;\n}\n\nlet sources = [];\nif (searchResult.results && searchResult.results.length > 0) {\n  sources = searchResult.results.slice(0, 3).map(r => ({\n    title: r.title,\n    content: r.content?.substring(0, 200) + '...',\n    url: r.url\n  }));\n}\n\nreturn [{\n  json: {\n    success: true,\n    action: 'web_result',\n    message: summary || 'Không tìm thấy kết quả phù hợp.',\n    data: { query, summary, sources }\n  }\n}];"
+        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet summary = searchResult.answer || '';\nlet sources = (searchResult.results || []).slice(0, 3).map(r => ({ title: r.title, content: r.content?.substring(0, 200) + '...', url: r.url }));\n\nreturn [{ json: { success: true, action: 'web_result', message: summary || 'Không tìm thấy kết quả.', data: { query, summary, sources } } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -179,7 +160,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet results = [];\nlet message = '';\n\nif (searchResult.matches && searchResult.matches.length > 0) {\n  results = searchResult.matches\n    .filter(m => m.score > 0.7)\n    .map(m => ({\n      content: m.metadata?.content || '',\n      category: m.metadata?.category || 'general',\n      similarity: (m.score * 100).toFixed(1) + '%'\n    }));\n  \n  if (results.length > 0) {\n    message = results.map(r => r.content).join('. ');\n  } else {\n    message = 'Không tìm thấy kiến thức liên quan.';\n  }\n} else {\n  message = 'Chưa có kiến thức về vấn đề này. Sếp dạy em nhé!';\n}\n\nreturn [{\n  json: {\n    success: results.length > 0,\n    action: 'rag_result',\n    message: message,\n    data: { query, results }\n  }\n}];"
+        "jsCode": "const searchResult = $input.first().json;\nconst query = $('Parse Input').first().json.query;\n\nlet results = (searchResult.matches || []).filter(m => m.score > 0.7).map(m => ({ content: m.metadata?.content || '', category: m.metadata?.category || 'general', similarity: (m.score * 100).toFixed(1) + '%' }));\nlet message = results.length > 0 ? results.map(r => r.content).join('. ') : 'Chưa có kiến thức về vấn đề này.';\n\nreturn [{ json: { success: results.length > 0, action: 'rag_result', message: message, data: { query, results } } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -197,7 +178,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const input = $input.first().json;\n\nreturn [{\n  json: {\n    success: input.success || false,\n    action: input.action || 'unknown',\n    output: input.message || 'Đã xử lý xong.',\n    data: input.data || {}\n  }\n}];"
+        "jsCode": "const input = $input.first().json;\nreturn [{ json: { success: input.success || false, action: input.action || 'unknown', output: input.message || 'Đã xử lý.', data: input.data || {} } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -209,13 +190,7 @@
   "connections": {
     "Trigger": { "main": [[{ "node": "Parse Input", "type": "main", "index": 0 }]] },
     "Parse Input": { "main": [[{ "node": "Route Action", "type": "main", "index": 0 }]] },
-    "Route Action": {
-      "main": [
-        [{ "node": "Embed for Save", "type": "main", "index": 0 }],
-        [{ "node": "Tavily Search", "type": "main", "index": 0 }],
-        [{ "node": "Embed for Search", "type": "main", "index": 0 }]
-      ]
-    },
+    "Route Action": { "main": [[{ "node": "Embed for Save", "type": "main", "index": 0 }], [{ "node": "Tavily Search", "type": "main", "index": 0 }], [{ "node": "Embed for Search", "type": "main", "index": 0 }]] },
     "Embed for Save": { "main": [[{ "node": "Save to Pinecone", "type": "main", "index": 0 }]] },
     "Save to Pinecone": { "main": [[{ "node": "Backup to Postgres", "type": "main", "index": 0 }]] },
     "Backup to Postgres": { "main": [[{ "node": "Save Result", "type": "main", "index": 0 }]] },
@@ -230,4 +205,5 @@
   "settings": { "executionOrder": "v1", "callerPolicy": "workflowsFromSameOwner" },
   "active": true
 }
+
 

@@ -1,0 +1,87 @@
+{
+  "name": "Tro ly cong viec",
+  "nodes": [
+    {
+      "parameters": { "workflowInputs": { "values": [{ "name": "action", "type": "string" }, { "name": "params", "type": "string" }] } },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300],
+      "id": "trigger",
+      "name": "Trigger"
+    },
+    {
+      "parameters": { "jsCode": "const input = $input.first().json;\nconst action = (input.action || '').toLowerCase();\nlet params = {};\ntry { params = typeof input.params === 'string' ? JSON.parse(input.params || '{}') : (input.params || {}); } catch (e) { params = {}; }\nreturn [{ json: { action: action, params: params, timestamp: new Date().toISOString() } }];" },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "id": "parse-input",
+      "name": "Parse Input"
+    },
+    {
+      "parameters": {
+        "rules": { "values": [
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "task_create", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Task Create" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "task_list", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Task List" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "task_complete", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Task Complete" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "note_create", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Note Create" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "customer_create", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Customer Create" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "customer_find", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Customer Find" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "order_create", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Order Create" },
+          { "conditions": { "options": { "caseSensitive": false }, "conditions": [{ "leftValue": "={{ $json.action }}", "rightValue": "report_weekly", "operator": { "type": "string", "operation": "equals" } }] }, "renameOutput": true, "outputKey": "Report Weekly" }
+        ] },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [640, 300],
+      "id": "route-action",
+      "name": "Route Action"
+    },
+    { "parameters": { "operation": "executeQuery", "query": "INSERT INTO tasks (title, description, priority, deadline, tags, related_customer_id) VALUES ($1, $2, $3, $4::TIMESTAMP, $5::TEXT[], $6) RETURNING *;", "options": { "queryReplacement": "={{ [$json.params.title || 'Việc mới', $json.params.description || '', $json.params.priority || 'medium', $json.params.deadline || null, JSON.stringify($json.params.tags || []), $json.params.customer_id || null] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 100], "id": "task-create", "name": "Create Task", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const task = $input.first().json;\nconst priorityMap = { 'urgent': 'GẤP', 'high': 'CAO', 'medium': 'TRUNG BÌNH', 'low': 'THƯỜNG' };\nconst deadline = task.deadline ? new Date(task.deadline).toLocaleDateString('vi-VN') : 'Không có';\nreturn [{ json: { success: true, action: 'task_created', output: `Đã tạo task:\\n- Việc: ${task.title}\\n- Mức độ: ${priorityMap[task.priority] || 'TRUNG BÌNH'}\\n- Deadline: ${deadline}`, data: task } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 100], "id": "task-create-result", "name": "Task Create Result" },
+    { "parameters": { "operation": "executeQuery", "query": "SELECT * FROM tasks WHERE status IN ('pending', 'in_progress') ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, deadline ASC NULLS LAST LIMIT 10;", "options": {} }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 200], "id": "task-list", "name": "List Tasks", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const tasks = $input.all().map(i => i.json);\nconst priorityMap = { 'urgent': 'GẤP', 'high': 'CAO', 'medium': 'TB', 'low': 'THƯỜNG' };\nif (!tasks || tasks.length === 0 || !tasks[0].id) return [{ json: { success: true, action: 'task_list', output: 'Không có việc cần làm.', data: [] } }];\nconst list = tasks.map((t, i) => { const dl = t.deadline ? new Date(t.deadline).toLocaleDateString('vi-VN') : ''; return `${i+1}. [${priorityMap[t.priority] || 'TB'}] ${t.title}${dl ? ' - ' + dl : ''}`; }).join('\\n');\nreturn [{ json: { success: true, action: 'task_list', output: `Việc cần làm:\\n${list}`, data: tasks } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 200], "id": "task-list-result", "name": "Task List Result" },
+    { "parameters": { "operation": "executeQuery", "query": "UPDATE tasks SET status = 'done', completed_at = NOW() WHERE id = $1 OR title ILIKE $2 RETURNING *;", "options": { "queryReplacement": "={{ [$json.params.id || 0, '%' + ($json.params.title || '') + '%'] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 300], "id": "task-complete", "name": "Complete Task", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const task = $input.first().json;\nif (!task || !task.id) return [{ json: { success: false, action: 'task_complete', output: 'Không tìm thấy task.', data: null } }];\nreturn [{ json: { success: true, action: 'task_complete', output: `Đã hoàn thành việc \"${task.title}\".`, data: task } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 300], "id": "task-complete-result", "name": "Task Complete Result" },
+    { "parameters": { "operation": "executeQuery", "query": "INSERT INTO notes (content, tags, related_customer_id) VALUES ($1, $2::TEXT[], $3) RETURNING *;", "options": { "queryReplacement": "={{ [$json.params.content || '', JSON.stringify($json.params.tags || []), $json.params.customer_id || null] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 400], "id": "note-create", "name": "Create Note", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const note = $input.first().json;\nreturn [{ json: { success: true, action: 'note_created', output: `Đã ghi chú: \"${note.content.substring(0, 50)}...\"`, data: note } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 400], "id": "note-create-result", "name": "Note Create Result" },
+    { "parameters": { "operation": "executeQuery", "query": "INSERT INTO customers (name, phone, address, email, zalo_id, tags) VALUES ($1, $2, $3, $4, $5, $6::TEXT[]) ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, address = EXCLUDED.address RETURNING *;", "options": { "queryReplacement": "={{ [$json.params.name || '', $json.params.phone || '', $json.params.address || '', $json.params.email || '', $json.params.zalo_id || '', JSON.stringify($json.params.tags || [])] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 500], "id": "customer-create", "name": "Create Customer", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const c = $input.first().json;\nreturn [{ json: { success: true, action: 'customer_created', output: `Đã lưu khách hàng: ${c.name} - ${c.phone}`, data: c } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 500], "id": "customer-create-result", "name": "Customer Create Result" },
+    { "parameters": { "operation": "executeQuery", "query": "SELECT * FROM customers WHERE name ILIKE $1 OR phone LIKE $2 LIMIT 10;", "options": { "queryReplacement": "={{ ['%' + ($json.params.query || $json.params.name || '') + '%', '%' + ($json.params.phone || '') + '%'] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 600], "id": "customer-find", "name": "Find Customers", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const customers = $input.all().map(i => i.json);\nif (!customers || !customers[0]?.id) return [{ json: { success: false, action: 'customer_find', output: 'Không tìm thấy khách hàng.', data: [] } }];\nconst list = customers.map((c, i) => `${i+1}. ${c.name} - ${c.phone}`).join('\\n');\nreturn [{ json: { success: true, action: 'customer_find', output: `Tìm thấy ${customers.length} khách:\\n${list}`, data: customers } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 600], "id": "customer-find-result", "name": "Customer Find Result" },
+    { "parameters": { "operation": "executeQuery", "query": "INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, customer_address, quote_id, items, total_amount, deadline, status) VALUES ((SELECT generate_order_number()), $1, $2, $3, $4, $5, $6::JSONB, $7, $8::TIMESTAMP, 'pending') RETURNING *;", "options": { "queryReplacement": "={{ [$json.params.customer_id || null, $json.params.customer_name || '', $json.params.customer_phone || '', $json.params.customer_address || '', $json.params.quote_id || null, JSON.stringify($json.params.items || []), $json.params.total_amount || 0, $json.params.deadline || null] }}" } }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 700], "id": "order-create", "name": "Create Order", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const o = $input.first().json;\nreturn [{ json: { success: true, action: 'order_created', output: `Đã tạo đơn ${o.order_number} cho ${o.customer_name}`, data: o } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 700], "id": "order-create-result", "name": "Order Create Result" },
+    { "parameters": { "operation": "executeQuery", "query": "SELECT * FROM get_weekly_report();", "options": {} }, "type": "n8n-nodes-base.postgres", "typeVersion": 2.5, "position": [840, 800], "id": "report-weekly", "name": "Weekly Report", "credentials": { "postgres": { "id": "YOUR_POSTGRES_CREDENTIAL_ID", "name": "Supabase Postgres" } } },
+    { "parameters": { "jsCode": "const r = $input.first().json;\nreturn [{ json: { success: true, action: 'report_weekly', output: `Báo cáo tuần:\\n- Báo giá: ${r.total_quotes || 0}\\n- Đơn hàng: ${r.total_orders || 0}\\n- Doanh thu: ${r.total_revenue || 0} VNĐ`, data: r } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1040, 800], "id": "report-weekly-result", "name": "Report Weekly Result" },
+    { "parameters": { "jsCode": "return [{ json: { success: false, action: 'unknown', output: 'Không hiểu action.', data: null } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [840, 900], "id": "unknown-action", "name": "Unknown Action" },
+    { "parameters": { "numberInputs": 9 }, "type": "n8n-nodes-base.merge", "typeVersion": 3.2, "position": [1300, 400], "id": "merge-results", "name": "Merge Results" },
+    { "parameters": { "jsCode": "const input = $input.first().json;\nreturn [{ json: { success: input.success || false, action: input.action || 'unknown', output: input.output || 'Đã xử lý.', data: input.data || {} } }];" }, "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [1500, 400], "id": "final-output", "name": "Final Output" }
+  ],
+  "connections": {
+    "Trigger": { "main": [[{ "node": "Parse Input", "type": "main", "index": 0 }]] },
+    "Parse Input": { "main": [[{ "node": "Route Action", "type": "main", "index": 0 }]] },
+    "Route Action": { "main": [[{ "node": "Create Task", "type": "main", "index": 0 }], [{ "node": "List Tasks", "type": "main", "index": 0 }], [{ "node": "Complete Task", "type": "main", "index": 0 }], [{ "node": "Create Note", "type": "main", "index": 0 }], [{ "node": "Create Customer", "type": "main", "index": 0 }], [{ "node": "Find Customers", "type": "main", "index": 0 }], [{ "node": "Create Order", "type": "main", "index": 0 }], [{ "node": "Weekly Report", "type": "main", "index": 0 }], [{ "node": "Unknown Action", "type": "main", "index": 0 }]] },
+    "Create Task": { "main": [[{ "node": "Task Create Result", "type": "main", "index": 0 }]] },
+    "Task Create Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 0 }]] },
+    "List Tasks": { "main": [[{ "node": "Task List Result", "type": "main", "index": 0 }]] },
+    "Task List Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 1 }]] },
+    "Complete Task": { "main": [[{ "node": "Task Complete Result", "type": "main", "index": 0 }]] },
+    "Task Complete Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 2 }]] },
+    "Create Note": { "main": [[{ "node": "Note Create Result", "type": "main", "index": 0 }]] },
+    "Note Create Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 3 }]] },
+    "Create Customer": { "main": [[{ "node": "Customer Create Result", "type": "main", "index": 0 }]] },
+    "Customer Create Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 4 }]] },
+    "Find Customers": { "main": [[{ "node": "Customer Find Result", "type": "main", "index": 0 }]] },
+    "Customer Find Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 5 }]] },
+    "Create Order": { "main": [[{ "node": "Order Create Result", "type": "main", "index": 0 }]] },
+    "Order Create Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 6 }]] },
+    "Weekly Report": { "main": [[{ "node": "Report Weekly Result", "type": "main", "index": 0 }]] },
+    "Report Weekly Result": { "main": [[{ "node": "Merge Results", "type": "main", "index": 7 }]] },
+    "Unknown Action": { "main": [[{ "node": "Merge Results", "type": "main", "index": 8 }]] },
+    "Merge Results": { "main": [[{ "node": "Final Output", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "callerPolicy": "workflowsFromSameOwner" },
+  "active": true
+}
+
+

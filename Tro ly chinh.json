@@ -1,0 +1,1004 @@
+{
+  "name": "Tro ly chinh",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 3
+            }
+          ]
+        }
+      },
+      "id": "c23c8040-d27d-4d07-804a-e8fedbd7d47a",
+      "name": "Every 3 Seconds",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1680,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM get_pending_messages(1);",
+        "options": {}
+      },
+      "id": "b5015745-c9eb-455b-845e-92dd92229cbf",
+      "name": "Get Pending Messages",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -1472,
+        1136
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "9OOq8ZGgbAtIBaJj",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true
+          },
+          "conditions": [
+            {
+              "id": "has-message",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "isNotEmpty"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "838647a7-eb16-4096-aa93-fc8c154c2892",
+      "name": "Has Message?",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT mark_message_processing($1);",
+        "options": {
+          "queryReplacement": "={{ [$json.id] }}"
+        }
+      },
+      "id": "78a6fc6d-39fc-4916-9f08-d019f5689bb5",
+      "name": "Mark Processing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        -1072,
+        1136
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "9OOq8ZGgbAtIBaJj",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $('Get Pending Messages').first().json;\nlet inputType = msg.type || 'text';\nlet processedInput = msg.content || '';\nlet attachments = [];\ntry { attachments = typeof msg.attachments === 'string' ? JSON.parse(msg.attachments || '[]') : (msg.attachments || []); } catch (e) { attachments = []; }\nlet context = { messageId: msg.id, chatId: msg.chat_id, userName: msg.user_name || 'Sếp', inputType: inputType, hasAttachments: attachments.length > 0, attachments: attachments };\nlet needVoiceProcessing = inputType === 'voice';\nreturn [{ json: { ...context, originalContent: processedInput, processedInput: processedInput, needVoiceProcessing, timestamp: new Date().toISOString() } }];"
+      },
+      "id": "50d1b521-1262-4967-997e-a3ba9fa68b79",
+      "name": "Preprocess Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -880,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true
+          },
+          "conditions": [
+            {
+              "id": "voice-check",
+              "leftValue": "={{ $json.needVoiceProcessing }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1760fdc8-33b2-4f1f-b3c3-1adca3a145fa",
+      "name": "Need Voice?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "XU_LY_GIONG_NOI_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "audioUrl": "={{ $json.attachments[0]?.url }}",
+            "chatId": "={{ $json.chatId }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "f06e8bb7-5a3d-48a5-9250-7f853b950ec6",
+      "name": "Call Xu ly giong noi",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+        -480,
+        1024
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const preprocess = $('Preprocess Message').first().json;\nlet voiceText = '';\ntry { const voiceResult = $('Call Xu ly giong noi').first(); voiceText = voiceResult?.json?.cleanedText || voiceResult?.json?.transcript || ''; } catch (e) { voiceText = ''; }\nlet finalInput = voiceText;\nif (preprocess.originalContent) finalInput = voiceText + '\\n' + preprocess.originalContent;\nreturn [{ json: { ...preprocess, processedInput: finalInput.trim(), voiceTranscribed: true } }];"
+      },
+      "id": "b5298511-fa9d-42ac-97f5-2d1a5d88a2ab",
+      "name": "Merge Voice Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        1024
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "4ddea892-3b73-4d33-a974-0d0c98dc4526",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -80,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nlet imageContext = '';\nif (data.hasAttachments && data.inputType === 'image') imageContext = data.attachments.map((img, i) => `[Ảnh ${i + 1}]: ${img.url}`).join('\\n');\nlet docContext = '';\nif (data.hasAttachments && data.inputType === 'document') docContext = data.attachments.map((doc, i) => `[File ${i + 1}]: ${doc.name || 'document'} - ${doc.url}`).join('\\n');\nlet userMessage = data.processedInput || '';\nif (!userMessage.trim() && data.hasAttachments) {\n  if (data.inputType === 'image') userMessage = '[USER_SENT_IMAGE_WITHOUT_REQUEST]';\n  else if (data.inputType === 'document') userMessage = '[USER_SENT_DOCUMENT_WITHOUT_REQUEST]';\n}\nreturn [{ json: { messageId: data.messageId, chatId: data.chatId, userName: data.userName, userMessage: userMessage, inputType: data.inputType, imageContext: imageContext, documentContext: docContext, hasAttachments: data.hasAttachments, attachments: data.attachments } }];"
+      },
+      "id": "1126e668-6a20-4df5-b33c-1a5bc89fefa1",
+      "name": "Prepare Agent Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        128,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.userMessage }}",
+        "options": {
+          "systemMessage": "# DISPATCHER - AI MinhKhoa\n\n## QUY TẮC\n- BẠN LÀ DISPATCHER, KHÔNG tự trả lời chuyên môn\n- ĐIỀU PHỐI đến Agent con phù hợp\n- Tổng hợp kết quả từ Agent con\n\n# CONTEXT\n{{ $json.imageContext ? '### Ảnh:\\n' + $json.imageContext : '' }}\n{{ $json.documentContext ? '### Tài liệu:\\n' + $json.documentContext : '' }}\n\n# TOOLS\n1. call_quotation_agent: Trợ lý Kế toán (báo giá, tính toán)\n2. call_knowledge_agent: Trợ lý Kiến thức (RAG, web search)\n3. call_workspace_agent: Trợ lý Công việc (tasks, notes, khách hàng)\n\n# ROUTING\n- Báo giá, tính giá → call_quotation_agent\n- Nhớ/học/search → call_knowledge_agent\n- Tasks/notes/khách hàng/đơn hàng → call_workspace_agent\n- Chat thường → Trả lời trực tiếp\n\n# OUTPUT\n- Text thuần, KHÔNG markdown\n- Xưng \"em\" - \"sếp\"\n- Số tiền dùng dấu chấm (1.500.000 VNĐ)"
+        }
+      },
+      "id": "aa7d53c4-f3b3-40ca-bf46-c74c900e5e96",
+      "name": "Main Agent (Dispatcher)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        336,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-2.0-flash-001",
+        "options": {
+          "maxTokens": 4096,
+          "temperature": 0.7
+        }
+      },
+      "id": "535e2225-d36b-4602-9717-4f77e22cb34e",
+      "name": "OpenRouter LLM",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        128,
+        1440
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "MJfpFBAmvmcIM1N3",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "call_quotation_agent",
+        "description": "Gọi Trợ lý Kế toán để tạo báo giá, tính toán giá sản phẩm.",
+        "workflowId": {
+          "__rl": true,
+          "value": "TRO_LY_KE_TOAN_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "prompt",
+              "type": "string"
+            },
+            {
+              "name": "type",
+              "type": "string"
+            },
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "metadata",
+              "type": "string"
+            },
+            {
+              "name": "imageUrl",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "a13825ac-9cb3-4bfd-b879-e10132b02bc5",
+      "name": "Tro ly ke toan Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        304,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "name": "call_knowledge_agent",
+        "description": "Gọi Trợ lý Kiến thức. action='save' để lưu, action='search' để tìm nội bộ, action='web_search' để tìm web.",
+        "workflowId": {
+          "__rl": true,
+          "value": "TRO_LY_KIEN_THUC_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "query",
+              "type": "string"
+            },
+            {
+              "name": "content",
+              "type": "string"
+            },
+            {
+              "name": "category",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "d6b18a0e-d00b-4c4f-be1c-04f9cc540be4",
+      "name": "Tro ly kien thuc Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "name": "call_workspace_agent",
+        "description": "Gọi Trợ lý Công việc. action: task_create, task_list, note_create, customer_create, customer_find, order_create, report_weekly.",
+        "workflowId": {
+          "__rl": true,
+          "value": "TRO_LY_CONG_VIEC_WORKFLOW_ID",
+          "mode": "id"
+        },
+        "fields": {
+          "values": [
+            {
+              "name": "action",
+              "type": "string"
+            },
+            {
+              "name": "params",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "4c5793b9-26bd-476c-a2a7-79db858b9d4c",
+      "name": "Tro ly cong viec Tool",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        688,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const agentOutput = $('Main Agent (Dispatcher)').first().json;\nconst inputData = $('Prepare Agent Input').first().json;\n\nlet responseText = agentOutput.output || agentOutput.text || 'Dạ em không hiểu. Sếp nói rõ hơn không ạ?';\n\n// Remove markdown\nresponseText = responseText.replace(/\\*\\*/g, '').replace(/##/g, '').replace(/```[\\s\\S]*?```/g, '').replace(/`/g, '');\n\n// Truncate if too long (Zalo limit ~2000 chars)\nif (responseText.length > 2000) {\n  responseText = responseText.substring(0, 1997) + '...';\n}\n\nlet imageUrl = agentOutput.imageUrl || '';\nlet pdfUrl = agentOutput.pdfUrl || '';\n\nreturn [{\n  json: {\n    chatId: inputData.chatId,\n    responseText: responseText,\n    imageUrl: imageUrl,\n    pdfUrl: pdfUrl,\n    hasImage: !!imageUrl\n  }\n}];"
+      },
+      "id": "dc059895-f2c9-4d88-b882-6e9e72f968e8",
+      "name": "Format Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true
+          },
+          "conditions": [
+            {
+              "id": "has-image",
+              "leftValue": "={{ $json.hasImage }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "03294c9c-7160-4035-b22a-efe264626c75",
+      "name": "Has Image Output?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        944,
+        1136
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT mark_message_completed($1);",
+        "options": {
+          "queryReplacement": "={{ [$json.messageId || $('Prepare Agent Input').first().json.messageId] }}"
+        }
+      },
+      "id": "c7ab0f2e-1c02-48b4-bfbc-4bc1433dcced",
+      "name": "Mark Completed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1680,
+        1152
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "9OOq8ZGgbAtIBaJj",
+          "name": "Supabase Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "={{ $json.chatId }}",
+        "photo": "={{ $json.imageUrl }}",
+        "caption": "={{ $json.responseText }}"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        1024
+      ],
+      "id": "9748ebc2-f4c4-4ae0-949f-28abcc1e7f21",
+      "name": "SendPhoto message",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.responseText }}"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        1472,
+        1152
+      ],
+      "id": "0826fc78-5314-4897-95bf-fe3130481344",
+      "name": "SendMessage message",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "advanced": {}
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zaloTrigger",
+      "typeVersion": 1,
+      "position": [
+        1472,
+        1616
+      ],
+      "id": "641df85b-3358-47aa-83c7-cb50c1937a4b",
+      "name": "Zalo Bot Trigger",
+      "webhookId": "39c83edd-5f40-4fd5-962f-693e6bc9f542",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "bot"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        1616
+      ],
+      "id": "6c080285-35f1-4642-b828-fedef2b5c02c",
+      "name": "GetMe bot",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "bot",
+        "operation": "getUpdates"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        1888,
+        1616
+      ],
+      "id": "2cca930e-32ea-40c6-a139-d91afebf660b",
+      "name": "GetUpdates bot",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "bot",
+        "operation": "setWebhook"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        2096,
+        1616
+      ],
+      "id": "0e3153a5-d6f1-4dc8-b67b-4609565d4ef0",
+      "name": "SetWebhook bot",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "bot",
+        "operation": "deleteWebhook"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        2304,
+        1616
+      ],
+      "id": "657adaed-2bcc-4d21-9c33-5d840e20aab9",
+      "name": "DeleteWebhook bot",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "bot",
+        "operation": "getWebhookInfo"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        2512,
+        1616
+      ],
+      "id": "9b20b57d-6846-4c9a-9158-acefd59c83c2",
+      "name": "GetWebhookInfo bot",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        2720,
+        1616
+      ],
+      "id": "dcb983f2-ba8d-42f0-b663-304aa0b1e2bd",
+      "name": "SendMessage message1",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        1616
+      ],
+      "id": "5663f661-0fb4-48b7-8799-8b10685782b4",
+      "name": "SendPhoto message1",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendSticker"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        3136,
+        1616
+      ],
+      "id": "0cb372f6-19a8-4722-9ccd-6ef666204827",
+      "name": "SendSticker message",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendChatAction"
+      },
+      "type": "@hienhoceo/n8n-nodes-zalo-bot.zalo",
+      "typeVersion": 1,
+      "position": [
+        3344,
+        1616
+      ],
+      "id": "879e57ba-3db5-47df-a9f2-1fd3e37d7798",
+      "name": "SendChatAction message",
+      "credentials": {
+        "zaloOaApi": {
+          "id": "4IbfEg8gr8EDE96Y",
+          "name": "Zalo Bot account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 3 Seconds": {
+      "main": [
+        [
+          {
+            "node": "Get Pending Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending Messages": {
+      "main": [
+        [
+          {
+            "node": "Has Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Message?": {
+      "main": [
+        [
+          {
+            "node": "Mark Processing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Processing": {
+      "main": [
+        [
+          {
+            "node": "Preprocess Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preprocess Message": {
+      "main": [
+        [
+          {
+            "node": "Need Voice?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need Voice?": {
+      "main": [
+        [
+          {
+            "node": "Call Xu ly giong noi",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Call Xu ly giong noi": {
+      "main": [
+        [
+          {
+            "node": "Merge Voice Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Voice Result": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Prepare Agent Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Agent Input": {
+      "main": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Main Agent (Dispatcher)": {
+      "main": [
+        [
+          {
+            "node": "Format Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter LLM": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tro ly ke toan Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tro ly kien thuc Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tro ly cong viec Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "Main Agent (Dispatcher)",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Response": {
+      "main": [
+        [
+          {
+            "node": "Has Image Output?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Image Output?": {
+      "main": [
+        [
+          {
+            "node": "SendPhoto message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SendMessage message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SendPhoto message": {
+      "main": [
+        [
+          {
+            "node": "SendMessage message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SendMessage message": {
+      "main": [
+        [
+          {
+            "node": "Mark Completed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zalo Bot Trigger": {
+      "main": [
+        [
+          {
+            "node": "GetMe bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GetMe bot": {
+      "main": [
+        [
+          {
+            "node": "GetUpdates bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GetUpdates bot": {
+      "main": [
+        [
+          {
+            "node": "SetWebhook bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SetWebhook bot": {
+      "main": [
+        [
+          {
+            "node": "DeleteWebhook bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DeleteWebhook bot": {
+      "main": [
+        [
+          {
+            "node": "GetWebhookInfo bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GetWebhookInfo bot": {
+      "main": [
+        [
+          {
+            "node": "SendMessage message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SendMessage message1": {
+      "main": [
+        [
+          {
+            "node": "SendPhoto message1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SendPhoto message1": {
+      "main": [
+        [
+          {
+            "node": "SendSticker message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SendSticker message": {
+      "main": [
+        [
+          {
+            "node": "SendChatAction message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "9d58ae40-5df1-4f8e-a968-b5b18ca2e805",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f79905368cdd8aefd97993159c6f1b332d2bef60e6af085cda589aa3db810691"
+  },
+  "id": "uymLNy5rEFgzjIWb",
+  "tags": [
+    {
+      "updatedAt": "2025-12-30T06:16:36.487Z",
+      "createdAt": "2025-12-30T06:16:36.487Z",
+      "id": "AzaR9v0OxLTDPyDD",
+      "name": "Processor"
+    },
+    {
+      "updatedAt": "2025-12-30T06:16:12.595Z",
+      "createdAt": "2025-12-30T06:16:12.595Z",
+      "id": "Jfe0t6He5prpw6Er",
+      "name": "MinhKhoa-Agent"
+    }
+  ]
+}
